@@ -7,8 +7,11 @@ let selected = null // { kind: 'buddy'|'group'|'person', id }
 const collapsed = new Set(JSON.parse(localStorage.getItem('pc-collapsed') || '[]'))
 let lastOnline = null
 const flashing = new Map() // id -> 'in' | 'out'
-let tab = 'buddies'
+let tab = localStorage.getItem('pc-tab') || 'rooms'
 let people = []
+let rooms = []
+let selRoom = null
+const ROOM_ICONS = { General: '🏛️', Computing: '💻', Entertainment: '🎵', Sports: '⚽', Lifestyle: '🎨', Games: '🎲', Friends: '🤝', Family: '🏠', School: '🎓', Work: '💼', Local: '📍' }
 
 buildMenubar($('#menubar'), [
   { label: 'My PeerChat', items: [
@@ -84,7 +87,9 @@ function render () {
   const scroll = tree.scrollTop
   tree.innerHTML = ''
   if (!data.buddies.length) {
-    tree.append(el('div', { class: 'empty', html: '<b>Your Buddy List is empty.</b><br><br>Click <b>Add</b> below and paste a friend\'s unique ID, or right-click someone in a chat room and choose <b>Add Buddy</b>.<br><br>Share your own ID with <a class="link" id="shareId">My ID</a>.' }))
+    tree.append(el('div', { class: 'empty', html: '<b>No buddies yet? No problem!</b><br><br>The easiest way to meet people is in the <b>chat rooms</b>. Hop in, say hi, then right-click anyone you like and choose <b>Add Buddy</b>.' },
+      el('br'), el('button', { class: 'btn default', text: 'Go to the Chat Rooms »', onclick: () => showTab('rooms') }),
+      el('div', { style: 'margin-top:12px', html: 'Already have friends on PeerChat? Click <b>Add</b> below and paste their ID, or share <a class="link" id="shareId">your ID</a> with them.' })))
     const s = $('#shareId'); if (s) s.addEventListener('click', showMyId)
   }
   const offline = []
@@ -293,21 +298,80 @@ async function about () {
 
 // ---------------------------------------------------------------- wiring
 
-$$('.tab').forEach(t => t.addEventListener('click', () => {
-  tab = t.dataset.tab
-  $$('.tab').forEach(x => x.classList.toggle('on', x === t))
-  $('#tree').classList.toggle('hidden', tab !== 'buddies')
-  $('#peoplePane').classList.toggle('hidden', tab !== 'people')
+// ---------------------------------------------------------------- chat rooms tab
+
+async function refreshRooms () {
+  try { rooms = await pc.call('roomsOverview') } catch { return }
+  renderRooms()
+}
+
+function renderRooms () {
+  const box = $('#rooms')
+  const scroll = box.scrollTop
+  box.innerHTML = ''
+  const builtIn = rooms.filter(r => r.isDefault)
+  const mine = rooms.filter(r => !r.isDefault)
+  const total = builtIn.reduce((n, r) => n + r.users, 0)
+  box.append(el('div', { class: 'sect', text: total > 0 ? 'Popular rooms · ' + total + ' chatting now' : 'Popular rooms' }))
+  for (const r of builtIn) box.append(roomCard(r))
+  if (mine.length) {
+    box.append(el('div', { class: 'sect', text: 'My rooms' }))
+    for (const r of mine) box.append(roomCard(r))
+  }
+  box.scrollTop = scroll
+}
+
+function roomCard (r) {
+  const others = r.joined ? r.users - 1 : r.users
+  const live = r.joined
+    ? el('div', { class: 'live busy', text: "✓ You're in · " + (others > 0 ? others + ' other' + (others === 1 ? '' : 's') : 'waiting for others') })
+    : r.users > 0
+      ? el('div', { class: 'live busy' }, el('span', { class: 'pulse' }), r.users + ' chatting now')
+      : el('div', { class: 'live', text: (r.visibility === 'private' ? '🔒 private · ' : '') + r.subrooms + ' sub rooms · be the first!' })
+  const card = el('div', { class: 'room-card' + (selRoom === r.roomId ? ' sel' : ''), title: r.description || r.name },
+    el('span', { class: 'ico', text: ROOM_ICONS[r.category] || '💬' }),
+    el('div', { class: 'info' }, el('div', { class: 'nm', text: r.name }), live),
+    el('button', { class: 'btn' + (r.joined ? '' : ' go'), text: r.joined ? 'Open' : 'Join', onclick: e => { e.stopPropagation(); joinRoom(r) } }))
+  card.addEventListener('click', () => { selRoom = r.roomId; renderRooms() })
+  card.addEventListener('dblclick', () => joinRoom(r))
+  card.addEventListener('contextmenu', e => {
+    e.preventDefault()
+    contextMenu(e.clientX, e.clientY, [
+      { label: 'Join ' + r.name, action: () => joinRoom(r) },
+      { label: 'Sub rooms & details…', action: () => pc.call('openFindChat', r.roomId) },
+      { label: 'Share room file…', action: () => pc.call('exportRoomFile', r.roomId).catch(errorBox) }
+    ])
+  })
+  return card
+}
+
+function joinRoom (r) {
+  call('openRoom', r.roomId, '')
+  setTimeout(refreshRooms, 1500)
+}
+
+function showTab (name) {
+  tab = name
+  localStorage.setItem('pc-tab', name)
+  $$('.tab').forEach(x => x.classList.toggle('on', x.dataset.tab === name))
+  $('#roomsPane').classList.toggle('hidden', name !== 'rooms')
+  $('#tree').classList.toggle('hidden', name !== 'buddies')
+  $('#peoplePane').classList.toggle('hidden', name !== 'people')
+  if (name === 'rooms') refreshRooms()
   refreshPeople()
-}))
+}
+
+$$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)))
+$('#moreRooms').addEventListener('click', () => pc.call('openFindChat'))
 $('#filter').addEventListener('input', renderPeople)
 $('#tIM').addEventListener('click', imSelected)
-$('#tChat').addEventListener('click', () => pc.call('openFindChat'))
+$('#tChat').addEventListener('click', () => showTab('rooms'))
 $('#tInfo').addEventListener('click', infoSelected)
 $('#tAway').addEventListener('click', awayDialog)
 $('#tAdd').addEventListener('click', () => addBuddyDialog())
 
 let presenceTimer = null
+let roomsTimer = null
 pc.on(ev => {
   switch (ev.type) {
     case 'presence':
@@ -316,6 +380,12 @@ pc.on(ev => {
       presenceTimer = setTimeout(() => { refreshBuddies(); refreshPeople() }, 150)
       break
     case 'status': setStatus(ev); break
+    case 'public-rooms':
+    case 'members':
+    case 'rooms-changed':
+      clearTimeout(roomsTimer)
+      roomsTimer = setTimeout(refreshRooms, 400)
+      break
     case 'profile':
     case 'away': refreshMe(); break
     case 'nick-changed':
@@ -325,5 +395,6 @@ pc.on(ev => {
   }
 })
 
-refreshMe().then(() => { refreshBuddies(); Sound.play('signon') })
+refreshMe().then(() => { refreshBuddies(); showTab(tab); Sound.play('signon') })
 setInterval(refreshPeople, 10000)
+setInterval(() => { if (tab === 'rooms') refreshRooms() }, 15000)

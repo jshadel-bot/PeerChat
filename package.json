@@ -1,7 +1,7 @@
 {
   "name": "peerchat",
   "productName": "PeerChat",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "PeerChat - a serverless peer-to-peer chat room and instant messenger with a retro look.",
   "main": "src/main/main.js",
   "author": "PeerChat Project",
@@ -68,6 +68,14 @@
     },
     "portable": {
       "artifactName": "${productName}-${version}-portable.${ext}"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   },
   "dependencies": {

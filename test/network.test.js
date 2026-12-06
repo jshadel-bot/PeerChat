@@ -10,8 +10,13 @@ const createTestnet = require('hyperdht/testnet')
 const { PeerChatNetwork } = require('../src/main/network')
 const rf = require('../src/main/roomfile')
 const nk = require('../src/main/nicknames')
+const pow = require('../src/main/pow')
+const hc = require('hypercore-crypto')
 
 const seed = () => crypto.randomBytes(32).toString('hex')
+const TEST_BITS = 8 // low proof-of-work difficulty keeps the tests fast
+const idOf = s => hc.keyPair(Buffer.from(s, 'hex')).publicKey.toString('hex')
+const stampFor = (s, bits = TEST_BITS) => pow.findStamp(idOf(s), bits)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function waitFor (emitter, event, pred = () => true, ms = 20000) {
@@ -54,6 +59,28 @@ function unitTests () {
   assert.deepStrictEqual(again, r)
   assert.notStrictEqual(rf.topicFor(r.key, '').toString('hex'), rf.topicFor(r.key, 'A').toString('hex'))
   assert.throws(() => rf.parseRoomFile('{"name":"x","key":"nothex"}'))
+  // proof-of-work stamps
+  const s1 = seed()
+  const n1 = stampFor(s1, 12)
+  assert.ok(pow.checkStamp(idOf(s1), n1, 12))
+  assert.ok(!pow.checkStamp(idOf(seed()), n1, 12), 'a stamp only works for its own ID')
+  assert.throws(() => new PeerChatNetwork({ seed: s1, powNonce: n1 + 1, powBits: 30 }), /proof-of-work/)
+
+  // human check (picture puzzle)
+  const { HumanCheck, render } = require('../src/main/captcha')
+  const png = render('AC3XY')
+  assert.strictEqual(png.slice(1, 4).toString(), 'PNG')
+  const hcheck = new HumanCheck()
+  const pass = () => { hcheck.newChallenge(); hcheck.current.issuedAt -= 5000; return hcheck.current.code }
+  assert.throws(() => hcheck.verify('ANYTHING'), /type the characters/i, 'no challenge issued yet')
+  let code = pass()
+  assert.ok(hcheck.verify(code.toLowerCase().split('').join(' ')), 'case and spaces do not matter')
+  assert.throws(() => hcheck.verify(code), /type the characters/i, 'a picture can only be used once')
+  hcheck.newChallenge(); code = hcheck.current.code
+  assert.throws(() => hcheck.verify(code), /didn't match/, 'answers typed impossibly fast are refused')
+  for (let i = 0; i < 4; i++) { pass(); assert.throws(() => hcheck.verify('WRONG'), /didn't match/) }
+  code = pass()
+  assert.throws(() => hcheck.verify(code), /Too many wrong answers/, 'locked out after 5 failures')
   console.log('  unit tests passed')
 }
 
@@ -63,7 +90,8 @@ async function main () {
   const bootstrap = testnet.bootstrap
   const nodes = []
   const make = (nick, extra = {}) => {
-    const n = new PeerChatNetwork(Object.assign({ seed: seed(), nick, desiredNick: nick, bootstrap }, extra))
+    const sd = extra.seed || seed()
+    const n = new PeerChatNetwork(Object.assign({ seed: sd, powNonce: stampFor(sd), powBits: TEST_BITS, nick, desiredNick: nick, bootstrap }, extra))
     nodes.push(n)
     return n
   }
@@ -180,6 +208,17 @@ async function main () {
     assert.ok(!dave.listPublicRooms().some(r => r.room.name === 'Secret Club'), 'private rooms are not listed')
     console.log('  public room directory works')
 
+    // --- someone signing on later sees live head counts right away
+    const gina = make('Gina')
+    await gina.start()
+    const townId = rf.roomIdFor(townSquare.key)
+    await until(() => { const r = gina.listPublicRooms().find(x => x.roomId === townId); return r && r.users >= 3 }, 'newcomer sees how many people are in Town Square', 8000)
+    const ginasView = () => (gina.listPublicRooms().find(x => x.roomId === townId) || { users: 0 }).users
+    await until(() => ginasView() === 4, 'count settles at 4 (alice, bob, carol, dave); got ' + ginasView(), 25000)
+    dave.leaveRoom(td)
+    await until(() => ginasView() === 3, 'count drops to 3 after someone leaves; got ' + ginasView(), 25000)
+    console.log('  newcomers immediately see how busy each room is')
+
     // --- instant messages + away auto-response
     const im = waitFor(carol, 'im', m => m.text === 'hey carol')
     alice.sendIM(carol.id, 'hey carol', { i: 1 })
@@ -208,6 +247,37 @@ async function main () {
     await dave.stop()
     await until(() => !alice.presenceOf(daveId).online, 'buddy offline', 15000)
     console.log('  buddy online/offline presence works')
+
+    // --- bots without a valid ID stamp are refused
+    let ms
+    let mNonce
+    for (;;) { ms = seed(); mNonce = stampFor(ms, 2); if (!pow.checkStamp(idOf(ms), mNonce, TEST_BITS)) break }
+    const mallory = make('Mallory', { seed: ms, powNonce: mNonce, powBits: 2 })
+    await mallory.start()
+    const mt = mallory.joinRoom(townSquare).topic
+    let botMsg = false
+    alice.on('chat', c => { if (c.text === 'buy cheap stuff') botMsg = true })
+    await sleep(3000)
+    mallory.sendChat(mt, 'buy cheap stuff')
+    await sleep(1500)
+    assert.strictEqual(botMsg, false, 'unstamped peer cannot post')
+    assert.ok(!alice.roomState(ta).members.some(m => m.id === mallory.id), 'unstamped peer is not listed')
+    assert.ok(!alice.peers.has(mallory.id) || !alice.peers.get(mallory.id).helloed, 'unstamped peer was hung up on')
+    console.log('  peers without a proof-of-work ID stamp are refused')
+
+    // --- flood protection
+    const flood = []
+    carol.on('chat', c => { if (c.text.startsWith('flood ')) flood.push(c.text) })
+    for (let i = 0; i < 25; i++) alice._publish(alice.topics.get(ta), 'chat', { text: 'flood ' + i, style: {} })
+    await sleep(2000)
+    assert.ok(flood.length <= 8, 'receivers drop floods (got ' + flood.length + ')')
+    assert.ok(flood.length >= 5, 'normal messages still arrive (got ' + flood.length + ')')
+    await sleep(10500)
+    assert.throws(() => { for (let i = 0; i < 20; i++) alice.sendChat(ta, 'fast ' + i) }, /too quickly/)
+    await sleep(10500)
+    alice.sendChat(ta, 'same'); alice.sendChat(ta, 'same')
+    assert.throws(() => alice.sendChat(ta, 'same'), /same message/)
+    console.log('  message flood and repeat limits work')
 
     console.log('\nALL TESTS PASSED')
   } finally {

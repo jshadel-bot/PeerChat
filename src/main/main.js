@@ -10,6 +10,21 @@ const { PeerChatNetwork } = require('./network')
 const rf = require('./roomfile')
 const nk = require('./nicknames')
 const { JsonStore } = require('./store')
+const pow = require('./pow')
+const { HumanCheck } = require('./captcha')
+
+// ---------------------------------------------------------- anti-automation
+// The installed app refuses to start in remote-control / debugging modes that
+// bots use to drive programs, and its windows cannot open developer tools.
+if (app.isPackaged) {
+  const banned = ['remote-debugging-port', 'remote-debugging-pipe', 'remote-allow-origins', 'inspect', 'inspect-brk', 'inspect-port', 'enable-automation', 'headless']
+  if (banned.some(s => app.commandLine.hasSwitch(s)) || process.argv.some(a => /^--(remote-debugging|inspect|enable-automation|headless)/i.test(a))) {
+    app.exit(1)
+  }
+}
+const humanCheck = new HumanCheck()
+// Only for automated tests of the development build; never active in the installed app.
+const TEST_SKIP_HUMAN_CHECK = !app.isPackaged && process.env.PEERCHAT_TEST_HUMAN === '1'
 
 // ---------------------------------------------------------------- profiles
 // `--profile=name` runs a separate identity (handy for running two copies on one PC).
@@ -46,9 +61,28 @@ function loadIdentity () {
     if (/^[0-9a-f]{64}$/.test(id.seed)) return id
   } catch {}
   const id = { seed: crypto.randomBytes(32).toString('hex'), created: Date.now() }
+  saveIdentity(id)
+  return id
+}
+
+function saveIdentity (id) {
+  const file = path.join(app.getPath('userData'), 'identity.json')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(id, null, 2), { mode: 0o600 })
-  return id
+}
+
+// Every ID needs a proof-of-work stamp before other peers will talk to it.
+// It takes a few seconds, once per ID, and is then saved with the identity.
+async function ensureStamp () {
+  if (pow.checkStamp(myId(), identity.powNonce)) return
+  signonStage('stamp')
+  identity.powNonce = await pow.findStampAsync(myId())
+  saveIdentity(identity)
+}
+
+function signonStage (stage) {
+  const w = windows.signon
+  if (w && !w.isDestroyed()) w.webContents.send('pc:event', { type: 'signon-stage', stage })
 }
 
 function myId () {
@@ -119,7 +153,8 @@ function baseWindow (opts) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: true
+      spellcheck: true,
+      devTools: !app.isPackaged
     }
   }, opts))
   win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' } })
@@ -137,7 +172,7 @@ function load (win, page, params = {}) {
 function openSignOn () {
   if (windows.signon && !windows.signon.isDestroyed()) { windows.signon.focus(); return }
   const wa = screen.getPrimaryDisplay().workArea
-  const win = baseWindow({ width: 300, height: 470, resizable: false, maximizable: false, x: wa.x + wa.width - 340, y: wa.y + 60, title: 'Sign On' })
+  const win = baseWindow({ width: 300, height: 580, resizable: false, maximizable: false, x: wa.x + wa.width - 340, y: wa.y + 30, title: 'Sign On' })
   windows.signon = win
   win.on('closed', () => {
     windows.signon = null
@@ -150,7 +185,7 @@ function openBuddyList () {
   if (windows.buddy && !windows.buddy.isDestroyed()) { windows.buddy.focus(); return }
   const wa = screen.getPrimaryDisplay().workArea
   const b = store.get('buddyBounds')
-  const win = baseWindow(Object.assign({ width: 250, height: 600, minWidth: 210, minHeight: 380, x: wa.x + wa.width - 290, y: wa.y + 40, title: 'Buddy List' }, b || {}))
+  const win = baseWindow(Object.assign({ width: 270, height: 620, minWidth: 230, minHeight: 380, x: wa.x + wa.width - 290, y: wa.y + 40, title: 'Buddy List' }, b || {}))
   windows.buddy = win
   win.on('close', () => { if (!win.isMinimized()) store.set('buddyBounds', win.getBounds()) })
   win.on('closed', () => {
@@ -187,6 +222,7 @@ function openRoom (roomId, sub = '') {
   win.on('closed', () => {
     roomWins.delete(topic)
     if (net) net.leaveRoom(topic)
+    broadcast({ type: 'rooms-changed' })
   })
   load(win, 'room.html', { roomId, sub })
   return topic
@@ -275,16 +311,22 @@ function saveProfile (p) {
   store.save()
 }
 
-async function signOn (nickInput) {
+async function signOn (nickInput, humanAnswer, opts = {}) {
   if (net) return net.profile()
+  if (signingOn) throw new Error('Already signing on…')
   const v = nk.validateNick(nickInput)
   if (!v.ok) throw new Error(v.error)
+  if (!TEST_SKIP_HUMAN_CHECK) humanCheck.verify(humanAnswer)
+  store.set('autoJoinRoom', opts.autoJoinRoom !== false)
   signingOn = true
   try {
+    await ensureStamp()
+    signonStage('connect')
     // Keep our original claim (and its timestamp) if we sign on with the same name again.
     const sameAsBefore = store.get('desiredNick') && nk.nickKey(store.get('desiredNick')) === nk.nickKey(v.nick)
     const opts = {
       seed: identity.seed,
+      powNonce: identity.powNonce,
       desiredNick: v.nick,
       nick: sameAsBefore && store.get('nick') ? store.get('nick') : v.nick,
       nickTs: sameAsBefore && store.get('nickTs') ? store.get('nickTs') : Date.now(),
@@ -299,11 +341,17 @@ async function signOn (nickInput) {
     if (store.get('away')) n.setAway(store.get('away'))
     n.setBuddies(store.get('buddies').map(b => b.id))
     for (const r of store.get('rooms')) if (r.visibility === 'public' && r.createdBy === n.id) n.advertiseRoom(r)
+    signonStage('peers')
     await n.settle(5000)
+    signonStage('name')
     saveProfile(n.profile())
     store.save(true)
     openBuddyList()
     if (windows.signon && !windows.signon.isDestroyed()) windows.signon.close()
+    // Drop people straight into the conversation: open the main lobby room right away.
+    if (store.get('autoJoinRoom') !== false && defaultRooms[0]) {
+      setTimeout(() => { if (net) try { openRoom(rf.roomIdFor(defaultRooms[0].key), '') } catch {} }, 400)
+    }
     while (pendingFiles.length) openRoomFile(pendingFiles.shift())
     return n.profile()
   } catch (err) {
@@ -401,10 +449,12 @@ const api = {
       status: net ? net.status() : null,
       version: app.getVersion(),
       away: store.get('away') || null,
-      awayPresets: store.get('awayPresets')
+      awayPresets: store.get('awayPresets'),
+      autoJoinRoom: store.get('autoJoinRoom') !== false
     }
   },
-  signOn: nick => signOn(nick),
+  signOn: (nick, answer, opts) => signOn(nick, answer, opts || {}),
+  humanChallenge: () => ({ image: humanCheck.newChallenge(), skip: TEST_SKIP_HUMAN_CHECK }),
   signOff: () => signOff(false),
   setSounds: on => { store.set('sounds', !!on); broadcast({ type: 'settings' }); return !!on },
   setAway (msg) {
@@ -424,6 +474,18 @@ const api = {
 
   // rooms
   myRooms: () => allRooms(),
+  // Rooms with live head counts, for the Chat Rooms tab on the Buddy List.
+  roomsOverview () {
+    const n = net
+    if (!n) return []
+    const listed = new Map(n.listPublicRooms().map(r => [r.roomId, r.users]))
+    return allRooms().map(r => {
+      const mainTopic = rf.topicFor(r.room.key, '').toString('hex')
+      const state = n.roomState(mainTopic)
+      const users = state ? state.members.length : (listed.get(r.roomId) || 0)
+      return { roomId: r.roomId, name: r.room.name, description: r.room.description, category: r.room.category, visibility: r.room.visibility, isDefault: r.isDefault, subrooms: r.room.subrooms.length, users, joined: !!state }
+    })
+  },
   publicRooms () {
     const n = requireNet()
     const mine = new Set(allRooms().map(r => r.roomId))

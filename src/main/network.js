@@ -25,8 +25,9 @@ const hc = require('hypercore-crypto')
 const b4a = require('b4a')
 const rf = require('./roomfile')
 const nk = require('./nicknames')
+const pow = require('./pow')
 
-const PROTOCOL = 1
+const PROTOCOL = 2
 const MAX_LINE = 96 * 1024
 const MAX_TEXT = 1000
 const MAX_HOPS = 8
@@ -43,6 +44,12 @@ const MAX_FUTURE = 10 * 60 * 1000
 const QUIET_JOIN = 6000
 const IM_TIMEOUT = 25 * 1000
 const MAX_MSGS_PER_SEC = 60
+// anti-flood limits (per person)
+const CHAT_LIMIT = 8 // room messages ...
+const CHAT_WINDOW = 10 * 1000 // ... per 10 seconds
+const SUBROOM_LIMIT = 3 // new sub rooms per minute
+const IM_LIMIT = 10 // instant messages per 10 seconds
+const REPEAT_LIMIT = 3 // the same text this many times in a row
 
 const HEX64 = /^[0-9a-f]{64}$/
 const now = () => Date.now()
@@ -70,6 +77,12 @@ class PeerChatNetwork extends EventEmitter {
     if (!opts.seed || !HEX64.test(opts.seed)) throw new Error('A 32-byte hex identity seed is required')
     this.keyPair = hc.keyPair(b4a.from(opts.seed, 'hex'))
     this.id = b4a.toString(this.keyPair.publicKey, 'hex')
+    // proof-of-work ID stamp (see pow.js); peers refuse IDs without one
+    this.powBits = Number.isInteger(opts.powBits) ? opts.powBits : pow.POW_BITS
+    this.powNonce = opts.powNonce
+    if (!pow.checkStamp(this.id, this.powNonce, this.powBits)) throw new Error('This ID has no valid proof-of-work stamp')
+    this.rates = new Map() // "kind:id" -> timestamps of recent messages
+    this.lastSent = { text: '', count: 0 }
     this.bootstrap = opts.bootstrap || undefined
     this.appVersion = opts.appVersion || '1.0.0'
     this.firewall = opts.firewall || undefined // (remotePublicKey) => true to refuse a connection
@@ -201,7 +214,8 @@ class PeerChatNetwork extends EventEmitter {
     const t = this._joinTopic(r, sub || '', {})
     if (!sub && r.visibility === 'public') {
       this.advertised.set(t.roomId, r)
-      this._advertiseRoom(r)
+      // wait a moment so the head count includes the people we are about to meet
+      this._schedule('ad:' + t.roomId, () => { if (this.topics.has(t.topic)) this._advertiseRoom(r) }, 2500)
     }
     return this.roomState(t.topic)
   }
@@ -210,6 +224,10 @@ class PeerChatNetwork extends EventEmitter {
     const t = this.topics.get(topic)
     if (!t || t.lobby) return
     this._publish(t, 'bye', {})
+    if (!t.sub && t.visibility === 'public' && this.lobby) {
+      const r = this.advertised.get(t.roomId)
+      if (r) this._publish(this.lobby, 'roomad', { room: rf.normalizeRoom(r), users: 0 })
+    }
     for (const p of this.peers.values()) {
       if (p.rooms.delete(topic) || p.helloed) this._send(p, { t: 'leave', topic })
     }
@@ -254,6 +272,7 @@ class PeerChatNetwork extends EventEmitter {
     if (!t || t.lobby) throw new Error('You are not in that room')
     const body = cleanText(text).trim()
     if (!body) return null
+    this._checkOwnLimits('chat', body)
     return this._publish(t, 'chat', { text: body, style: cleanStyle(style) })
   }
 
@@ -263,6 +282,7 @@ class PeerChatNetwork extends EventEmitter {
     if (!t || t.sub) throw new Error('Open the main room first')
     const sname = cleanText(name, 40).replace(/\s+/g, ' ').trim()
     if (sname.length < 2) throw new Error('Sub room names need at least 2 characters')
+    if (!this._take('subroom-out', this.id, SUBROOM_LIMIT, 60 * 1000)) throw new Error('You are creating sub rooms too quickly. Please wait a minute.')
     this._publish(t, 'subroom', { name: sname, description: cleanText(description, 140).trim() })
     return sname
   }
@@ -290,6 +310,7 @@ class PeerChatNetwork extends EventEmitter {
     if (!HEX64.test(to) || to === this.id) throw new Error('Invalid buddy ID')
     const body = cleanText(text).trim()
     if (!body) return null
+    if (!opts.auto) this._checkOwnLimits('im:' + to, body)
     const msg = { t: 'im', id: randomId(), text: body, style: cleanStyle(style), ts: now(), auto: !!opts.auto }
     const p = this.peers.get(to)
     if (p && p.helloed) {
@@ -383,13 +404,16 @@ class PeerChatNetwork extends EventEmitter {
     conn.on('data', data => this._onData(peer, data))
     conn.on('error', () => {})
     conn.on('close', () => this._onClose(peer))
-    this._send(peer, { t: 'hello', v: PROTOCOL, app: this.appVersion, nick: this.nick, nickTs: this.nickTs, away: this.away })
+    this._send(peer, { t: 'hello', v: PROTOCOL, app: this.appVersion, nick: this.nick, nickTs: this.nickTs, away: this.away, pow: this.powNonce })
     // share the signed nickname claims we know about so newcomers can avoid duplicates
     const dir = []
     for (const d of this.directory.values()) if (d.env) dir.push(d.env)
     if (this.lobby && this.lobby.myAnnounce) dir.push(this.lobby.myAnnounce)
     if (dir.length) this._send(peer, { t: 'dir', items: dir.slice(-400) })
     for (const t of this.topics.values()) this._sendJoin(peer, t)
+    const ads = []
+    for (const e of this.publicRooms.values()) if (e.env && now() - e.lastSeen < ROOMAD_TTL) ads.push(e.env)
+    if (ads.length && this.lobby) this._send(peer, { t: 'ads', items: ads.slice(0, 100) })
   }
 
   _onClose (peer) {
@@ -433,10 +457,18 @@ class PeerChatNetwork extends EventEmitter {
   }
 
   _handle (peer, msg) {
+    if (!peer.helloed && msg.t !== 'hello') return
     switch (msg.t) {
       case 'hello':
       case 'profile': {
         const first = !peer.helloed
+        if (first && !pow.checkStamp(peer.id, msg.pow, this.powBits)) {
+          // no valid ID stamp: an old version or a bot. Hang up.
+          this.emit('debug', 'refused ' + peer.id.slice(0, 8) + ': missing ID stamp')
+          peer.refused = true
+          peer.conn.destroy()
+          return
+        }
         peer.helloed = true
         peer.nick = nk.cleanNick(msg.nick) || peer.nick || ('User-' + peer.id.slice(0, 6))
         peer.nickTs = Number(msg.nickTs) || now()
@@ -485,6 +517,13 @@ class PeerChatNetwork extends EventEmitter {
       case 'g':
         this._onGossip(peer, msg, false)
         break
+      case 'ads': {
+        if (!this.lobby || !Array.isArray(msg.items)) break
+        for (const env of msg.items.slice(0, 100)) {
+          if (env && typeof env === 'object') this._onGossip(peer, Object.assign({}, env, { topic: this.lobby.topic }), true)
+        }
+        break
+      }
       case 'histreq': {
         const t = this.topics.get(msg.topic)
         if (!t || !peer.rooms.has(t.topic)) break
@@ -502,6 +541,7 @@ class PeerChatNetwork extends EventEmitter {
       }
       case 'im': {
         if (!peer.helloed) break
+        if (!this._take('im-in', peer.id, IM_LIMIT, CHAT_WINDOW)) break
         const text = cleanText(msg.text).trim()
         if (!text) break
         const im = { from: peer.id, nick: peer.nick, id: String(msg.id || randomId()).slice(0, 32), text, style: cleanStyle(msg.style), ts: now(), auto: !!msg.auto }
@@ -533,7 +573,7 @@ class PeerChatNetwork extends EventEmitter {
   // Build, sign and send a gossip message to everyone in the topic.
   _publish (t, kind, data) {
     if (!this.swarm) return null
-    const m = Object.assign({ k: kind, id: randomId(), from: this.id, nick: this.nick, ts: now() }, data)
+    const m = Object.assign({ k: kind, id: randomId(), from: this.id, nick: this.nick, ts: now(), pow: this.powNonce }, data)
     const mstr = JSON.stringify(m)
     const sig = b4a.toString(hc.sign(b4a.from(t.topic + '\n' + mstr), this.keyPair.secretKey), 'hex')
     const env = { t: 'g', topic: t.topic, m: mstr, sig, h: 0 }
@@ -551,6 +591,7 @@ class PeerChatNetwork extends EventEmitter {
     if (!m || typeof m !== 'object' || typeof m.id !== 'string' || m.id.length > 64 || typeof m.k !== 'string') return null
     if (typeof m.from !== 'string' || !HEX64.test(m.from) || typeof m.ts !== 'number') return null
     if (!/^[0-9a-f]{128}$/.test(env.sig)) return null
+    if (!pow.checkStamp(m.from, m.pow, this.powBits)) return null
     if (!hc.verify(b4a.from(topic + '\n' + env.m), b4a.from(env.sig, 'hex'), b4a.from(m.from, 'hex'))) return null
     return m
   }
@@ -568,6 +609,7 @@ class PeerChatNetwork extends EventEmitter {
     if (m.from === this.id) return
     const age = now() - m.ts
     if (!fromHistory && (age > MAX_AGE || age < -MAX_FUTURE)) return
+    if (!fromHistory && !this._withinLimits(m)) return // flooding: drop and do not relay
     const clean = { t: 'g', topic: t.topic, m: env.m, sig: env.sig }
     this._apply(t, m, clean, { history: fromHistory })
     if (fromHistory) return // history is never re-forwarded
@@ -620,15 +662,23 @@ class PeerChatNetwork extends EventEmitter {
         this._touchMember(t, m.from, nick, m.away)
         break
       case 'roomad': {
-        if (!t.lobby || local) return
+        if (!t.lobby) return
         let room
         try { room = rf.normalizeRoom(m.room) } catch { return }
         if (room.visibility !== 'public') return
         const roomId = rf.roomIdFor(room.key)
-        const prev = this.publicRooms.get(roomId)
-        const users = Math.max(0, Math.min(100000, Number(m.users) || 0))
-        this.publicRooms.set(roomId, { room, lastSeen: now(), users: prev && now() - prev.lastSeen < 60000 ? Math.max(prev.users, users) : users })
-        this._touchMember(t, m.from, nick)
+        const at = history ? Math.min(m.ts, now()) : now()
+        if (now() - at > ROOMAD_TTL) return
+        const entry = this.publicRooms.get(roomId) || { room, lastSeen: 0, users: 0, counts: new Map(), env: null }
+        const prevCount = entry.counts.get(m.from)
+        if (prevCount && prevCount.ts > m.ts) return // older than what we have from this person
+        entry.counts.set(m.from, { users: Math.max(0, Math.min(100000, Number(m.users) || 0)), at, ts: m.ts })
+        entry.room = room
+        entry.lastSeen = Math.max(entry.lastSeen, at)
+        if (m.users > 0 || !entry.env) entry.env = { m: env.m, sig: env.sig }
+        this._recount(entry)
+        this.publicRooms.set(roomId, entry)
+        if (!local) this._touchMember(t, m.from, nick)
         this._schedule('rooms', () => this.emit('public-rooms'), 500)
         break
       }
@@ -711,6 +761,10 @@ class PeerChatNetwork extends EventEmitter {
       this._schedule('status', () => this._emitStatus(), 200)
     } else {
       this.emit('members', { topic: t.topic, members })
+      if (!t.sub && this.advertised.has(t.roomId) && members.length !== t.lastAdUsers) {
+        const wait = Math.max(1000, 15 * 1000 - (now() - (t.lastAdAt || 0)))
+        this._schedule('ad:' + t.roomId, () => { const r = this.advertised.get(t.roomId); if (r && this.topics.has(t.topic)) this._advertiseRoom(r) }, wait)
+      }
     }
   }
 
@@ -726,10 +780,18 @@ class PeerChatNetwork extends EventEmitter {
     const roomId = rf.roomIdFor(room.key)
     const t = [...this.topics.values()].find(x => x.roomId === roomId && !x.sub)
     const users = t ? this._memberIds(t).length + 1 : 0
-    const clean = rf.normalizeRoom(room)
-    this.publicRooms.set(roomId, { room: clean, lastSeen: now(), users })
-    this._publish(this.lobby, 'roomad', { room: clean, users })
-    this._schedule('rooms', () => this.emit('public-rooms'), 300)
+    if (t) { t.lastAdUsers = users; t.lastAdAt = now() }
+    this._publish(this.lobby, 'roomad', { room: rf.normalizeRoom(room), users })
+  }
+
+  // A room's head count is the largest count reported recently by anyone in it.
+  _recount (entry) {
+    let users = 0
+    for (const [from, c] of entry.counts) {
+      if (now() - c.at > ROOMAD_EVERY * 1.6) { entry.counts.delete(from); continue }
+      users = Math.max(users, c.users)
+    }
+    entry.users = users
   }
 
   _advertiseRooms () {
@@ -807,13 +869,40 @@ class PeerChatNetwork extends EventEmitter {
   _sweep () {
     const t0 = now()
     for (const [id, ts] of this.seen) if (t0 - ts > 2 * MAX_AGE) this.seen.delete(id)
-    for (const [roomId, e] of this.publicRooms) if (t0 - e.lastSeen > ROOMAD_TTL) this.publicRooms.delete(roomId)
+    for (const [key, list] of this.rates) if (!list.length || t0 - list[list.length - 1] > 2 * 60 * 1000) this.rates.delete(key)
+    for (const [roomId, e] of this.publicRooms) { if (t0 - e.lastSeen > ROOMAD_TTL) this.publicRooms.delete(roomId); else this._recount(e) }
     for (const t of this.topics.values()) {
       for (const [id, m] of t.members) if (t0 - m.lastSeen > PRESENCE_TTL * 2) t.members.delete(id)
       this._emitMembers(t)
     }
     this.emit('presence')
     this.emit('public-rooms')
+  }
+
+  // Sliding-window rate limiter. Returns false when the limit is used up.
+  _take (kind, id, limit, windowMs) {
+    const key = kind + ':' + id
+    const t0 = now()
+    const list = (this.rates.get(key) || []).filter(ts => t0 - ts < windowMs)
+    if (list.length >= limit) { this.rates.set(key, list); return false }
+    list.push(t0)
+    this.rates.set(key, list)
+    return true
+  }
+
+  _withinLimits (m) {
+    if (m.k === 'chat') return this._take('chat-in', m.from, CHAT_LIMIT, CHAT_WINDOW)
+    if (m.k === 'subroom') return this._take('subroom-in', m.from, SUBROOM_LIMIT, 60 * 1000)
+    if (m.k === 'roomad') return this._take('roomad-in', m.from, 10, 60 * 1000)
+    if (m.k === 'here' || m.k === 'announce') return this._take('presence-in', m.from, 12, 60 * 1000)
+    return true
+  }
+
+  _checkOwnLimits (kind, text) {
+    const same = this.lastSent.kind === kind && this.lastSent.text === text
+    if (same && this.lastSent.count >= REPEAT_LIMIT - 1) throw new Error("Please don't send the same message over and over.")
+    if (!this._take(kind + '-out', this.id, kind === 'chat' ? CHAT_LIMIT - 1 : IM_LIMIT - 1, CHAT_WINDOW)) throw new Error('Slow down! You are sending messages too quickly. Wait a few seconds and try again.')
+    this.lastSent = { kind, text, count: same ? this.lastSent.count + 1 : 1 }
   }
 
   _schedule (key, fn, ms) {
