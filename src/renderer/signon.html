@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Sign On</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .banner {
+    margin: 4px 0 0; height: 150px; flex: none; position: relative; overflow: hidden;
+    background: radial-gradient(circle at 50% 30%, #fff6b0 0, #ffd83d 38%, #f5a800 100%);
+    box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .banner img { width: 84px; height: 84px; filter: drop-shadow(2px 3px 2px rgba(0,0,0,.35)); }
+  .banner .word { font: italic 900 30px "Arial Black", Arial, sans-serif; color: #0b2f8f; letter-spacing: -1px; text-shadow: 2px 2px 0 #fff, 3px 3px 0 rgba(0,0,0,.25); margin-top: -4px; }
+  .banner .tag { font: bold 10px Tahoma, sans-serif; color: #5a3b00; margin-top: -2px; }
+  .form { padding: 10px 12px 0; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .form .lbl { font-weight: bold; display: flex; align-items: center; gap: 6px; }
+  .form input[type=text] { width: 100%; font-size: 12px; padding: 4px 5px; }
+  .idbox { font: 10px Consolas, "Courier New", monospace; padding: 3px 4px; word-break: break-all; user-select: text; color: #333; background: #fff; }
+  .row { display: flex; align-items: center; justify-content: space-between; }
+  .bottom { display: flex; align-items: flex-end; justify-content: space-between; padding: 6px 12px 10px; flex: none; }
+  .signon-btn { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 76px; padding: 4px 8px; }
+  .signon-btn img { width: 28px; height: 28px; }
+  .progress { display: none; padding: 10px 14px; flex: 1; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; }
+  .steps { display: flex; gap: 14px; }
+  .steps div { width: 52px; text-align: center; color: #808080; }
+  .steps div .ico { font: 22px "Segoe UI Emoji"; filter: grayscale(1); opacity: .45; display: block; }
+  .steps div.on { color: #000; font-weight: bold; }
+  .steps div.on .ico { filter: none; opacity: 1; }
+  .bar { width: 100%; height: 16px; padding: 2px; display: flex; gap: 2px; }
+  .bar i { width: 9px; background: #0a246a; }
+  body.busy .form, body.busy .bottom { display: none; }
+  body.busy .progress { display: flex; }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <img src="assets/logo.svg" alt="">
+    <div class="word">PeerChat</div>
+    <div class="tag">peer-to-peer chat &amp; instant messenger</div>
+  </div>
+
+  <div class="form">
+    <div class="lbl">Screen Name</div>
+    <input id="nick" type="text" list="known" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Pick a screen name">
+    <datalist id="known"></datalist>
+    <a class="link" id="whatNick" style="align-self:flex-start">What's a screen name?</a>
+    <div class="lbl" style="margin-top:6px">Your Unique ID <a class="link" id="copyId" style="font-weight:normal">(copy)</a></div>
+    <div class="idbox sunken" id="myid">…</div>
+    <div class="row" style="margin-top:6px">
+      <label><input type="checkbox" id="sounds"> Play sounds</label>
+      <span class="hint" id="ver"></span>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <button class="btn" id="help">Help</button>
+    <button class="btn default signon-btn" id="go"><img src="assets/logo.svg" alt="">Sign On</button>
+  </div>
+
+  <div class="progress">
+    <div class="steps">
+      <div id="s1"><span class="ico">🔌</span>Connecting</div>
+      <div id="s2"><span class="ico">🌐</span>Finding peers</div>
+      <div id="s3"><span class="ico">👤</span>Checking name</div>
+    </div>
+    <div class="bar sunken" id="bar"></div>
+    <div id="stage">Connecting to the PeerChat network…</div>
+    <div class="hint">No servers involved: you are joining a network of other PeerChat users' computers.</div>
+  </div>
+
+<script src="common.js"></script>
+<script src="signon.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "format": "peerchat-room",
+  "version": 1,
+  "name": "Hobbies & Interests",
+  "description": "Share your passions: movies, books, food, the outdoors and more.",
+  "category": "Lifestyle",
+  "visibility": "public",
+  "key": "3d14bd849ee938827d4e30362701f916844cdddfc2d7ea5bbedbb6c37f1deebb",
+  "subrooms": [
+    { "name": "Movies & TV", "description": "What are you watching?" },
+    { "name": "Books & Writing", "description": "Reading lists and writing projects." },
+    { "name": "Cooking & Food", "description": "Recipes, restaurants and kitchen disasters." },
+    { "name": "Outdoors & Travel", "description": "Hiking, camping, road trips and destinations." },
+    { "name": "Arts & Crafts", "description": "Drawing, painting, woodworking and DIY." }
+  ],
+  "createdBy": "default",
+  "createdAt": 0
+}

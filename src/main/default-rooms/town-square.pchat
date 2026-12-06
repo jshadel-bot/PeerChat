@@ -1,0 +1,17 @@
+{
+  "format": "peerchat-room",
+  "version": 1,
+  "name": "Town Square",
+  "description": "The main hangout. Say hi, meet new people and talk about anything at all.",
+  "category": "General",
+  "visibility": "public",
+  "key": "6607e13a695df71fbc7e00269a585125ac8c1a6976fe7dbfdb18b7cbfc9664b0",
+  "subrooms": [
+    { "name": "Introductions", "description": "New here? Tell everyone a little about yourself." },
+    { "name": "Off-Topic", "description": "Random thoughts, jokes and everything else." },
+    { "name": "News & Current Events", "description": "What's happening in the world today." },
+    { "name": "Late Night", "description": "For the night owls who can't sleep." }
+  ],
+  "createdBy": "default",
+  "createdAt": 0
+}

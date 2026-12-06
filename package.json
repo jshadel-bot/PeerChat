@@ -1,0 +1,83 @@
+{
+  "name": "peerchat",
+  "productName": "PeerChat",
+  "version": "1.0.0",
+  "description": "PeerChat - a serverless peer-to-peer chat room and instant messenger with a retro look.",
+  "main": "src/main/main.js",
+  "author": "PeerChat Project",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:second": "electron . --profile=second",
+    "test": "node test/network.test.js",
+    "icon": "electron scripts/make-icon.js",
+    "dist": "electron-builder --win nsis msi portable --x64",
+    "dist:exe": "electron-builder --win nsis --x64",
+    "dist:msi": "electron-builder --win msi --x64",
+    "smoke": "node scripts/smoke-packaged.js"
+  },
+  "build": {
+    "appId": "org.peerchat.messenger",
+    "productName": "PeerChat",
+    "copyright": "PeerChat Project",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pchat",
+        "name": "PeerChat Room",
+        "description": "PeerChat Chat Room File",
+        "icon": "build/icon.ico"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "msi",
+        "portable"
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PeerChat",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "msi": {
+      "oneClick": false,
+      "perMachine": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PeerChat",
+      "artifactName": "${productName}-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    }
+  },
+  "dependencies": {
+    "b4a": "^1.9.1",
+    "hypercore-crypto": "^3.7.0",
+    "hyperswarm": "^4.17.2"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "hyperdht": "^6.37.0"
+  }
+}

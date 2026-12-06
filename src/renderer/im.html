@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Instant Message</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .to { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 4px 3px; }
+  .to b { font: bold 12px Arial, sans-serif; }
+  .to .st { color: #404040; }
+  .away-note { flex: none; margin: 0 0 3px; padding: 3px 6px; background: #fff8c4; border: 1px solid #c8a800; color: #5a4500; white-space: pre-wrap; max-height: 48px; overflow: auto; }
+  .transcript { flex: 1; min-height: 60px; }
+  .compose { flex: none; height: 64px; display: flex; }
+  .compose textarea { flex: 1; font: 12px Arial, sans-serif; }
+  .bottom { flex: none; display: flex; align-items: center; gap: 4px; padding-top: 5px; }
+  .tool { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 1px 4px; border: none; background: none; font: inherit; min-width: 44px; }
+  .tool svg { width: 22px; height: 22px; }
+  .tool:hover { box-shadow: inset -1px -1px var(--lo), inset 1px 1px var(--hi); }
+  .tool:active { box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi); }
+  .send { display: flex; flex-direction: column; align-items: center; min-width: 64px; padding: 2px 8px; }
+  .send svg { width: 22px; height: 22px; }
+  .pending { color: #808080; }
+</style>
+</head>
+<body>
+  <div class="to">
+    <span class="dot off" id="dot"></span>
+    <span>To:</span> <b id="nick">…</b> <span class="st" id="st"></span>
+  </div>
+  <div class="away-note hidden" id="awayNote"></div>
+  <div class="transcript sunken" id="log"></div>
+  <div id="fmt"></div>
+  <div class="compose"><textarea id="input" maxlength="1000"></textarea></div>
+  <div class="bottom">
+    <button class="tool" id="bInfo" title="Get info"><svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="#e8f0ff" stroke="#0b2f8f" stroke-width="1.5"/><circle cx="13" cy="8" r="1.7" fill="#0b2f8f"/><path d="M11 11.5h3v7h2M10.5 18.5h5" stroke="#0b2f8f" stroke-width="2" fill="none"/></svg>Info</button>
+    <button class="tool" id="bAdd" title="Add to Buddy List"><svg viewBox="0 0 26 26"><circle cx="10" cy="8" r="4" fill="#ffd83d" stroke="#5a4500"/><path d="M2 22c0-6 4-8 8-8s8 2 8 8z" fill="#ffd83d" stroke="#5a4500"/><path d="M20 6v8M16 10h8" stroke="#1d8b1d" stroke-width="2.6"/></svg>Add</button>
+    <button class="tool" id="bBlock" title="Ignore this person"><svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="9" fill="#fff" stroke="#c00000" stroke-width="2.6"/><path d="M6.5 6.5l13 13" stroke="#c00000" stroke-width="2.6"/></svg><span id="blockLabel">Ignore</span></button>
+    <span class="grow"></span>
+    <button class="btn default send" id="send"><svg viewBox="0 0 26 26"><path d="M3 12l19-8-6 19-3-8z" fill="#ffd83d" stroke="#5a4500" stroke-linejoin="round"/><path d="M13 15l9-11" stroke="#5a4500"/></svg>Send</button>
+  </div>
+  <div class="statusbar"><div class="grow" id="status">&nbsp;</div></div>
+
+<script src="common.js"></script>
+<script src="im.js"></script>
+</body>
+</html>

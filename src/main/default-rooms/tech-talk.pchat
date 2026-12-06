@@ -1,0 +1,18 @@
+{
+  "format": "peerchat-room",
+  "version": 1,
+  "name": "Tech Talk",
+  "description": "Computers, software, gadgets and the internet.",
+  "category": "Computing",
+  "visibility": "public",
+  "key": "e14f62e40aaf357dfdce37eb3fb1f902fbf5074f285190413e245bf80628b966",
+  "subrooms": [
+    { "name": "Programming", "description": "Code, languages, tools and projects." },
+    { "name": "PC Building & Hardware", "description": "Parts, builds, upgrades and overclocking." },
+    { "name": "Gaming", "description": "PC, console and retro games." },
+    { "name": "Phones & Gadgets", "description": "Mobile devices and cool new toys." },
+    { "name": "Help Desk", "description": "Ask for (or give) tech support." }
+  ],
+  "createdBy": "default",
+  "createdAt": 0
+}

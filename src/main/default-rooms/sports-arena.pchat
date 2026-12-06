@@ -1,0 +1,18 @@
+{
+  "format": "peerchat-room",
+  "version": 1,
+  "name": "Sports Arena",
+  "description": "Scores, trades, rivalries and game-day banter.",
+  "category": "Sports",
+  "visibility": "public",
+  "key": "dd1a986cfd7edc5e2eab227ea60b8eaf79382bb90d11bf7d8149e0094cd7f1be",
+  "subrooms": [
+    { "name": "Football", "description": "Gridiron talk, from Friday nights to Sundays." },
+    { "name": "Basketball", "description": "Hoops, drafts and highlight dunks." },
+    { "name": "Baseball", "description": "America's pastime." },
+    { "name": "Soccer", "description": "The beautiful game, worldwide." },
+    { "name": "Fantasy Leagues", "description": "Lineups, waivers and trash talk." }
+  ],
+  "createdBy": "default",
+  "createdAt": 0
+}

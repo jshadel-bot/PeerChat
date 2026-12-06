@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Buddy List</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .banner {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 6px; margin: 2px 0 3px;
+    background: linear-gradient(180deg, #fff6b0, #ffd83d 55%, #f5b400);
+    box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi);
+  }
+  .banner img { width: 40px; height: 40px; filter: drop-shadow(1px 2px 1px rgba(0,0,0,.3)); }
+  .banner .who { font: bold 13px Arial, sans-serif; color: #0b2f8f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner .sub { color: #5a3b00; font-size: 10px; }
+  .banner .away-badge { display: inline-block; background: #fff3a0; border: 1px solid #b08800; padding: 0 4px; margin-left: 2px; color: #6a4f00; cursor: pointer; }
+
+  .tabs { display: flex; flex: none; padding-left: 2px; position: relative; z-index: 2; }
+  .tab { padding: 3px 9px 2px; margin-right: -2px; background: var(--face); position: relative; top: 2px; box-shadow: inset -1px 0 var(--dk), inset 1px 1px var(--hi), inset -2px 0 var(--lo); border-radius: 3px 3px 0 0; }
+  .tab.on { top: 0; padding-bottom: 4px; z-index: 3; font-weight: bold; }
+  .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px; box-shadow: inset -1px -1px var(--dk), inset 1px 1px var(--hi), inset -2px -2px var(--lo); }
+
+  .tree { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 0; font: 12px Arial, sans-serif; }
+  .grp { font-weight: bold; padding: 2px 2px; display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .grp .arrow { width: 9px; height: 9px; display: inline-block; border: 1px solid #808080; background: #fff; font: 9px/7px monospace; text-align: center; color: #000; }
+  .grp.sel, .bud.sel { background: var(--sel); color: #fff; }
+  .bud { padding: 1px 2px 1px 20px; display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+  .bud .name { overflow: hidden; text-overflow: ellipsis; }
+  .bud.away .name { color: #707070; font-style: italic; }
+  .bud.sel .name { color: #fff; }
+  .bud.off .name { color: #808080; }
+  .bud .door { font: 12px "Segoe UI Emoji"; }
+  .bud.flash-in { animation: flashin 1s steps(2) 4; }
+  @keyframes flashin { 50% { background: #fff3a0; } }
+  .empty { padding: 10px 8px; color: #404040; line-height: 1.4; font: 11px Tahoma, sans-serif; }
+
+  .people-tools { display: flex; gap: 4px; margin-bottom: 4px; flex: none; }
+  .people-tools input { flex: 1; min-width: 0; }
+
+  .toolbar { flex: none; display: flex; justify-content: space-around; padding: 4px 0 2px; }
+  .tool { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 2px 3px; min-width: 40px; border: none; background: none; font: inherit; }
+  .tool svg { width: 26px; height: 26px; }
+  .tool:hover { box-shadow: inset -1px -1px var(--lo), inset 1px 1px var(--hi); }
+  .tool:active { box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi); }
+</style>
+</head>
+<body>
+  <div id="menubar"></div>
+  <div class="banner">
+    <img src="assets/logo.svg" alt="">
+    <div style="min-width:0">
+      <div class="who" id="who">…</div>
+      <div class="sub" id="sub">Online</div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab on" data-tab="buddies">Buddies</div>
+    <div class="tab" data-tab="people">People Online</div>
+  </div>
+  <div class="pane">
+    <div class="tree sunken" id="tree" tabindex="0"></div>
+    <div id="peoplePane" class="hidden" style="flex:1;min-height:0;display:flex;flex-direction:column">
+      <div class="people-tools"><input type="text" id="filter" placeholder="Search screen names…"></div>
+      <div class="tree sunken" id="people" tabindex="0"></div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button class="tool" id="tIM" title="Send an Instant Message"><svg viewBox="0 0 26 26"><path d="M4 4h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H11l-5 5v-5H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#fff8b0" stroke="#5a4500"/><path d="M6 8h14M6 11h14M6 14h9" stroke="#0b2f8f" stroke-width="1.4"/></svg>IM</button>
+    <button class="tool" id="tChat" title="Find a Chat room"><svg viewBox="0 0 26 26"><circle cx="8" cy="9" r="3.4" fill="#ffd83d" stroke="#5a4500"/><circle cx="18" cy="9" r="3.4" fill="#7fb0ff" stroke="#0b2f8f"/><path d="M2 21c0-5 3-7 6-7s6 2 6 7z" fill="#ffd83d" stroke="#5a4500"/><path d="M12 21c0-5 3-7 6-7s6 2 6 7z" fill="#7fb0ff" stroke="#0b2f8f"/><circle cx="13" cy="7" r="3" fill="#9be39b" stroke="#1d6b1d"/></svg>Chat</button>
+    <button class="tool" id="tInfo" title="Get buddy info"><svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="#e8f0ff" stroke="#0b2f8f" stroke-width="1.5"/><circle cx="13" cy="8" r="1.7" fill="#0b2f8f"/><path d="M11 11.5h3v7h2M10.5 18.5h5" stroke="#0b2f8f" stroke-width="2" fill="none"/></svg>Info</button>
+    <button class="tool" id="tAway" title="Set an away message"><svg viewBox="0 0 26 26"><rect x="4" y="3" width="17" height="20" fill="#fff" stroke="#555"/><path d="M7 8h11M7 11h11M7 14h7" stroke="#999"/><path d="M14 16l6-6 3 3-6 6h-3z" fill="#ffd83d" stroke="#5a4500"/></svg>Away</button>
+    <button class="tool" id="tAdd" title="Add a buddy"><svg viewBox="0 0 26 26"><circle cx="10" cy="8" r="4" fill="#ffd83d" stroke="#5a4500"/><path d="M2 22c0-6 4-8 8-8s8 2 8 8z" fill="#ffd83d" stroke="#5a4500"/><path d="M20 6v8M16 10h8" stroke="#1d8b1d" stroke-width="2.6"/></svg>Add</button>
+  </div>
+
+  <div class="statusbar">
+    <div class="grow" id="statusText">Connecting…</div>
+  </div>
+
+<script src="common.js"></script>
+<script src="buddylist.js"></script>
+</body>
+</html>

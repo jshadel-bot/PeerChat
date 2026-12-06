@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Chat Room</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  .head {
+    flex: none; display: flex; align-items: center; gap: 8px; margin: 3px 0; padding: 4px 6px;
+    background: linear-gradient(180deg, #1e4fbf, #0b2f8f); color: #fff;
+    box-shadow: inset 1px 1px var(--lo), inset -1px -1px var(--hi);
+  }
+  .head img { width: 30px; height: 30px; }
+  .head .name { font: bold 15px Arial, sans-serif; }
+  .head .crumb { color: #ffd83d; }
+  .head .desc { font-size: 11px; color: #d8e4ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head .badge { font-size: 9px; padding: 1px 4px; margin-left: 6px; border: 1px solid #ffd83d; color: #ffd83d; vertical-align: middle; }
+  .main { flex: 1; min-height: 0; display: flex; gap: 6px; }
+  .left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .transcript { flex: 1; min-height: 0; }
+  .compose { display: flex; gap: 6px; flex: none; }
+  .compose textarea { flex: 1; height: 44px; font: 12px Arial, sans-serif; }
+  .compose .btn { min-width: 62px; }
+  .right { width: 200px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+  .right fieldset { margin: 0; display: flex; flex-direction: column; min-height: 0; padding: 4px 6px 6px; }
+  .people { flex: 1.2; }
+  .subs { flex: 1; }
+  .right .listbox { flex: 1; min-height: 40px; font: 12px Arial, sans-serif; }
+  .btnrow { display: flex; gap: 3px; margin-top: 4px; flex-wrap: wrap; }
+  .btnrow .btn { flex: 1; min-width: 0; padding: 2px 2px; min-height: 21px; }
+  .listbox .row .me { color: #c00000; }
+  .listbox .row.awayrow .nm { color: #808080; font-style: italic; }
+  .listbox .row.sel .nm { color: #fff; }
+  .listbox .row.current { font-weight: bold; }
+  .listbox .row .cnt { margin-left: auto; color: #808080; font-size: 10px; }
+  .listbox .row.sel .cnt { color: #ccc; }
+  .count { font-weight: bold; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <img src="assets/logo.svg" alt="">
+    <div style="min-width:0;flex:1">
+      <div class="name"><span id="rname">…</span><span id="crumb" class="crumb"></span><span id="vis" class="badge"></span></div>
+      <div class="desc" id="rdesc"></div>
+    </div>
+    <button class="btn small" id="share" title="Save this room's .pchat file so you can send it to friends">Share Room File…</button>
+  </div>
+
+  <div class="main">
+    <div class="left">
+      <div class="transcript sunken" id="log"></div>
+      <div id="fmt"></div>
+      <div class="compose">
+        <textarea id="input" maxlength="1000" placeholder="Type your message and press Enter"></textarea>
+        <button class="btn default" id="send">Send</button>
+      </div>
+    </div>
+
+    <div class="right">
+      <fieldset class="people">
+        <legend>People Here: <span class="count" id="count">1</span></legend>
+        <div class="listbox sunken" id="members" tabindex="0"></div>
+        <div class="btnrow">
+          <button class="btn" id="bIM">IM</button>
+          <button class="btn" id="bInfo">Info</button>
+          <button class="btn" id="bAdd">Add</button>
+          <button class="btn" id="bIgnore">Ignore</button>
+        </div>
+      </fieldset>
+      <fieldset class="subs">
+        <legend id="subsLegend">Sub Rooms</legend>
+        <div class="listbox sunken" id="subs" tabindex="0"></div>
+        <div class="btnrow">
+          <button class="btn" id="bGo">Go</button>
+          <button class="btn" id="bNewSub">New Sub Room…</button>
+        </div>
+      </fieldset>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <div class="grow" id="status">Joining room…</div>
+    <div id="peers"></div>
+  </div>
+
+<script src="common.js"></script>
+<script src="room.js"></script>
+</body>
+</html>
